@@ -1,93 +1,358 @@
-# barmapol-migration
+# Migration of Applications and Services to Public Cloud (AWS)
+
+Production-like cloud infrastructure project presenting Infrastructure as Code, CI/CD automation, monitoring, and security.
 
 
+---
 
-## Getting started
+## Project Overview
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+This project demonstrates a complete migration of applications and services to AWS cloud, including:
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- Cloud infrastructure (AWS EC2, VPC, IAM, S3, DynamoDB)
+- Infrastructure as Code using Terraform
+- Automated CI/CD pipeline (GitLab CI)
+- Containerized services (Docker, Docker Compose)
+- Identity & Access Management (Authentik)
+- Reverse proxy & routing (Traefik)
+- Internal DNS (Technitium DNS)
+- Monitoring & logging stack:
+  - Prometheus
+  - Grafana
+  - Loki
+  - Promtail
+- Secure networking (Tailscale VPN)
 
-## Add your files
+The project simulates a real-world DevOps environment used in enterprise systems.
 
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+---
+
+## Architecture
+
+
+### Key design decisions
+
+- Private EC2 instance (no public IP)
+- Access only via:
+  - Tailscale VPN
+  - AWS SSM
+- Reverse proxy (Traefik) exposing services via domain routing
+- Persistent storage using encrypted EBS volumes
+- Full observability stack (metrics + logs)
+
+---
+
+## CI/CD Pipeline (GitLab)
+
+CI/CD is implemented in GitLab — not GitHub.
+
+Pipeline defined in `.gitlab-ci.yml` includes:
+
+### Lint Stage
+
+- Terraform linting (`tflint`)
+- Security scanning (`tfsec`)
+- Dockerfile validation (`hadolint`)
+- Bash scripts validation (`shellcheck`)
+- YAML validation (`yamllint`)
+
+### Build Stage
+
+- Docker image build (JupyterHub)
+- Docker Compose validation
+
+### Terraform Stage
+
+- `validate`
+- `plan`
+- `apply`
+
+### Deployment Stage
+
+- Deployment via AWS SSM
+- Remote execution on EC2
+- Automatic `docker compose up`
+
+### Destroy Stage
+
+Full infrastructure teardown script:
+
+```bash
+./scripts/destroying_machine.sh
+```
+
+---
+
+## Project Structure
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/barmapol/barmapol-migration.git
-git branch -M main
-git push -uf origin main
+.
+├── terraform_final/             # AWS infrastructure (Terraform)
+├── scripts/                     # Automation & cleanup scripts
+├── monitoring/                  # Monitoring stack configs
+│   ├── prometheus/
+│   ├── grafana/
+│   ├── loki/
+│   └── promtail/
+├── docker-compose.yml           # Main services orchestration
+├── Dockerfile.jupyterhub        # Custom JupyterHub image
+├── .gitlab-ci.yml               # CI/CD pipeline (GitLab)
+├── .env.example                 # Example environment variables
+├── .gitignore                   # Sensitive files excluded
+└── README.md
 ```
 
-## Integrate with your tools
+---
 
-- [ ] [Set up project integrations](https://gitlab.com/barmapol/barmapol-migration/-/settings/integrations)
+## Services
 
-## Collaborate with your team
+### Core services
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+- JupyterHub → multi-user notebook environment
+- Authentik → authentication & SSO
+- Traefik → reverse proxy + routing
+- Technitium DNS → internal DNS server
 
-## Test and Deploy
+### Monitoring stack
 
-Use the built-in continuous integration in GitLab.
+- Prometheus → metrics collection
+- Grafana → visualization
+- Loki → logs aggregation
+- Promtail → log collection
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+---
 
-***
+## Local Usage (Development)
 
-# Editing this README
+### 1. Clone repository
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+```bash
+git clone <repo-url>
+cd <repo>
+```
 
-## Suggestions for a good README
+### 2. Prepare environment
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+```bash
+cp .env.example .env
+```
 
-## Name
-Choose a self-explaining name for your project.
+Fill required values manually.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### 3. Run services
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+```bash
+docker compose up -d
+```
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+### 4. Access services
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+Example endpoints:
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+- JupyterHub → https://jupyter.local
+- Grafana → https://grafana.local
+- Traefik dashboard → https://traefik.local
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+---
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+## Remote Deployment (AWS)
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+### Requirements
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+- AWS account
+- Terraform ≥ 1.5
+- GitLab CI/CD configured
+- IAM permissions
+- Tailscale account
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+### Terraform deployment
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+```bash
+cd terraform_final
+terraform init
+terraform apply
+```
 
-## License
-For open source projects, say how it is licensed.
+### Deployment flow
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+```
+GitLab CI → Terraform → AWS EC2 → AWS SSM → Docker Compose → Services
+```
+
+---
+
+## Configuration
+
+### Environment variables (.env)
+
+Defined in:
+
+```
+.env
+```
+
+Example:
+
+```env
+AUTHENTIK_SECRET_KEY=
+AUTHENTIK_CLIENT_ID=
+AUTHENTIK_CLIENT_SECRET=
+NPM_ADMIN_EMAIL=
+GRAFANA_ADMIN_PASSWORD=
+INTERNAL_DOMAIN=
+```
+
+---
+
+### Terraform variables
+
+Defined in:
+
+```
+terraform.tfvars
+```
+
+Example:
+
+```hcl
+region = "eu-central-1"
+instance_type = "t3.large"
+allowed_ssh_cidr = "1.2.3.4/32"
+```
+
+---
+
+### Sensitive data
+
+The following files are intentionally NOT included:
+
+- `.env`
+- `terraform.tfvars`
+- `*.tfstate`
+
+---
+
+## Why commit history was removed?
+
+This repository contains a clean public version of the project.
+
+### Reason
+
+Previous commits contained:
+
+- API keys
+- passwords
+- infrastructure secrets
+
+### Actions taken
+
+- history removed
+- secrets rotated
+- repository reinitialized
+
+---
+
+## Why GitLab instead of GitHub?
+
+The original project is hosted on GitLab because:
+
+- CI/CD pipeline is fully implemented in GitLab
+- uses GitLab-specific features:
+  - pipelines
+  - artifacts
+  - environments
+  - variables
+
+GitHub version is portfolio showcase only.
+
+---
+
+## Can this project be fully tested on GitHub?
+
+### Not fully
+
+Because:
+
+- GitHub does not include GitLab CI/CD pipeline
+- AWS deployment depends on GitLab variables
+
+### What can be tested
+
+- Docker Compose locally
+- Terraform locally
+- Monitoring stack
+- Application services
+
+---
+
+## Monitoring
+
+Prometheus collects metrics from:
+
+- Node exporter
+- cAdvisor
+- PostgreSQL exporter
+- Loki
+- Prometheus itself
+
+### Example alerts
+
+- InstanceDown
+- HighCPU usage
+- LowDiskSpace
+- Container restart issues
+
+---
+
+## Security
+
+Implemented mechanisms:
+
+- Private EC2 (no public exposure)
+- Access via:
+  - Tailscale VPN
+  - AWS SSM
+- IAM roles & policies
+- Encrypted EBS volumes
+- Terraform backend encryption (S3 + DynamoDB)
+- Firewall (UFW)
+- Fail2Ban
+
+---
+
+## Infrastructure Cleanup
+
+```bash
+./scripts/destroying_machine.sh
+```
+
+Removes:
+
+- EC2
+- NAT Gateway
+- Security Groups
+- IAM roles
+- S3 backend (optional)
+- DynamoDB locks
+
+---
+
+## Screenshots
+
+![Authentik Login](docs/authentik_login.png)
+![Jupyterhub Login ](docs/jupyterhub_login.png)
+![Jupyter Session](docs/jupyterhub_session.png)
+![Pipeline](docs/gitlab_pipeline.png)
+![Grafana](docs/grafana.png)
+![Docker Compose](docs/docker_compose.png)
+
+---
+
+## Key Features
+
+- Infrastructure as Code (Terraform)
+- Fully automated CI/CD
+- Zero manual deployment
+- Secure networking (Tailscale)
+- Observability (metrics + logs)
+- Production-like architecture
