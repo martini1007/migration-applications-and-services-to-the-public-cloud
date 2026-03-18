@@ -1,0 +1,17 @@
+project                   = "portfolio-project"
+region                    = "eu-central-1"
+instance_type             = "t3.large"
+enable_eip                = false
+open_http_ports           = false
+allowed_ssh_cidr          = "0.0.0.0/32" 
+public_key                = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDexample"
+
+private_cidr              = "172.31.64.0/24"
+create_nat_gateway        = true
+
+tailscale_authkey         = ""
+tailscale_hostname        = "example-host"
+tailscale_tags            = ["tag:server"]
+
+tailscale_state_s3_bucket = "example-state-bucket"
+tailscale_state_s3_key    = "tailscale/state.json"

@@ -1,0 +1,30 @@
+groups:
+  - name: basic-alerts
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Target {{ $labels.job }}/{{ $labels.instance }} is down"
+
+      - alert: HighCPU
+        expr: avg(rate(container_cpu_usage_seconds_total{image!=""}[5m])) by (container_label_com_docker_compose_service) > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "High CPU on {{ $labels.container_label_com_docker_compose_service }}"
+
+      - alert: LowDiskSpace
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) < 0.1
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Filesystem almost full on {{ $labels.instance }} ({{ $labels.mountpoint }})"
+
+      - alert: ManyContainerRestarts
+        expr: changes(container_last_seen{image!=""}[10m]) < 1 and increase(container_last_seen{image!=""}[10m]) == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Container might be crashlooping (no fresh samples)"

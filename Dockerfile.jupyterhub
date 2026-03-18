@@ -1,0 +1,5 @@
+FROM jupyterhub/jupyterhub:latest
+
+
+RUN pip install --no-cache-dir dockerspawner oauthenticator jupyterhub-idle-culler
+RUN mkdir -p /data && chmod 700 /data

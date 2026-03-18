@@ -1,0 +1,307 @@
+version: "3.9"
+
+services:
+  init-folders:
+    image: alpine:latest
+    container_name: init-folders
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      sh -c "
+      set -e;
+      mkdir -p /mnt/data/{technitium,authentik,jupyterhub,traefik,monitoring} &&
+      mkdir -p /mnt/data/technitium \
+               /mnt/data/authentik/{db,media,templates} \
+               /mnt/data/jupyterhub/{data,users} \
+               /mnt/data/monitoring/{prometheus,grafana,loki} \
+               /mnt/data/traefik &&
+      chmod -R 755 /mnt/data &&
+      chmod 700 /mnt/data/jupyterhub/data || true
+      chown -R 472:472 /mnt/data/monitoring/grafana || true &&
+      chown -R 10001:10001 /mnt/data/monitoring/loki || true &&
+      mkdir -p /mnt/data/monitoring/loki/{chunks,rules} || true &&
+      chmod -R 775 /mnt/data/monitoring/loki /mnt/data/monitoring/grafana || true
+      "
+    volumes:
+      - /mnt/data:/mnt/data
+    restart: "no"
+    networks:
+      - jupyterhub_network
+
+  traefik:
+    image: traefik:latest
+    container_name: traefik
+    restart: unless-stopped
+    depends_on:
+      - init-folders
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080" 
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /mnt/data/traefik:/etc/traefik
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--api.dashboard=true"
+      - "--api.insecure=true"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.traefik.entrypoints=websecure"
+      - "traefik.http.routers.traefik.rule=Host(`traefik.${INTERNAL_DOMAIN}`)"
+      - "traefik.http.routers.traefik.tls=true"
+      - "traefik.http.services.traefik.loadbalancer.server.port=8080"
+    networks:
+      - proxy
+      - jupyterhub_network
+      - monitoring
+
+  technitium:
+    image: technitium/dns-server:latest
+    container_name: technitium
+    restart: unless-stopped
+    depends_on:
+      - init-folders
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      - "5380:5380/tcp" 
+    environment:
+      - DNS_SERVER_DOMAIN=dns.${INTERNAL_DOMAIN}
+      - DNS_SERVER_FORWARDERS=1.1.1.1,9.9.9.9
+      - DNS_SERVER_ENABLE_BLOCKING=true
+    volumes:
+      - /mnt/data/technitium:/etc/dns
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dns.entrypoints=websecure"
+      - "traefik.http.routers.dns.rule=Host(`dns.${INTERNAL_DOMAIN}`)"
+      - "traefik.http.routers.dns.tls=true"
+      - "traefik.http.services.dns.loadbalancer.server.port=5380"
+    networks:
+      - proxy
+      - jupyterhub_network
+
+  jupyterhub:
+    build:
+      context: .
+      dockerfile: Dockerfile.jupyterhub
+    container_name: jupyterhub
+    user: "0"
+    restart: unless-stopped
+    depends_on:
+      - init-folders
+      - authentik-server
+    volumes:
+      - ./jupyterhub_config.py:/srv/jupyterhub/jupyterhub_config.py
+      - /mnt/data/jupyterhub/data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: >
+      sh -c "
+      chown 1000:1000 /data/jupyterhub_cookie_secret 2>/dev/null || true &&
+      chmod 600 /data/jupyterhub_cookie_secret 2>/dev/null || true &&
+      jupyterhub --config /srv/jupyterhub/jupyterhub_config.py
+      "
+    environment:
+      AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID}
+      AUTHENTIK_CLIENT_SECRET: ${AUTHENTIK_CLIENT_SECRET}
+      AUTHENTIK_CALLBACK_URL: ${AUTHENTIK_CALLBACK_URL}
+      AUTHENTIK_PUBLIC_URL: ${AUTHENTIK_PUBLIC_URL}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.jupyter.entrypoints=websecure"
+      - "traefik.http.routers.jupyter.rule=Host(`jupyter.${INTERNAL_DOMAIN}`)"
+      - "traefik.http.routers.jupyter.tls=true"
+      - "traefik.http.services.jupyter.loadbalancer.server.port=8000"
+    networks:
+      - jupyterhub_network
+      - proxy
+
+
+  authentik-db:
+    image: postgres:16-alpine
+    container_name: authentik-db
+    depends_on:
+      - init-folders
+    environment:
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${AUTHENTIK_POSTGRES_PASSWORD}
+      POSTGRES_DB: authentik
+    volumes:
+      - /mnt/data/authentik/db:/var/lib/postgresql/data
+    networks:
+      - jupyterhub_network
+    restart: unless-stopped
+
+  authentik-redis:
+    image: redis:7-alpine
+    container_name: authentik-redis
+    depends_on:
+      - init-folders
+    networks:
+      - jupyterhub_network
+    restart: unless-stopped
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:latest
+    container_name: authentik-server
+    depends_on:
+      - init-folders
+      - authentik-db
+      - authentik-redis
+    command: server
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_POSTGRES_PASSWORD}
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    user: "0:0"
+    volumes:
+      - /mnt/data/authentik/media:/media
+      - /mnt/data/authentik/templates:/templates
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.authentik.entrypoints=websecure"
+      - "traefik.http.routers.authentik.rule=Host(`authentik.${INTERNAL_DOMAIN}`)"
+      - "traefik.http.routers.authentik.tls=true"
+      - "traefik.http.services.authentik.loadbalancer.server.port=9000"
+    networks:
+      - jupyterhub_network
+      - proxy
+    restart: unless-stopped
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:latest
+    container_name: authentik-worker
+    depends_on:
+      - init-folders
+      - authentik-db
+      - authentik-redis
+    command: worker
+    environment:
+      AUTHENTIK_REDIS__HOST: authentik-redis
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_POSTGRES_PASSWORD}
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+    user: "0:0"
+    volumes:
+      - /mnt/data/authentik/media:/media
+      - /mnt/data/authentik/templates:/templates
+    networks:
+      - jupyterhub_network
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: unless-stopped
+    user: "0:0"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /mnt/data/monitoring/prometheus:/prometheus
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    networks:
+      - monitoring
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      GF_SERVER_ROOT_URL: https://grafana.${INTERNAL_DOMAIN}
+    volumes:
+      - /mnt/data/monitoring/grafana:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.entrypoints=websecure"
+      - "traefik.http.routers.grafana.rule=Host(`grafana.${INTERNAL_DOMAIN}`)"
+      - "traefik.http.routers.grafana.tls=true"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+    networks:
+      - monitoring
+      - jupyterhub_network
+      - proxy
+
+  loki:
+    image: grafana/loki:2.9.6
+    container_name: loki
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/loki/config.yml
+    volumes:
+      - ./monitoring/loki/config.yml:/etc/loki/config.yml:ro
+      - /mnt/data/monitoring/loki:/loki
+    networks:
+      - monitoring
+
+  promtail:
+    image: grafana/promtail:2.9.6
+    container_name: promtail
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./monitoring/promtail/config.yml:/etc/promtail/config.yml:ro
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - monitoring
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    restart: unless-stopped
+    pid: host
+    network_mode: host
+    command:
+      - --path.rootfs=/
+    volumes:
+      - /:/host:ro,rslave
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    restart: unless-stopped
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:rw
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - monitoring
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:latest
+    container_name: postgres-exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://authentik:${AUTHENTIK_POSTGRES_PASSWORD}@authentik-db:5432/authentik?sslmode=disable
+    networks:
+      - monitoring
+      - jupyterhub_network
+
+networks:
+  proxy:
+    driver: bridge
+  jupyterhub_network:
+    driver: bridge
+  monitoring:
+    driver: bridge
